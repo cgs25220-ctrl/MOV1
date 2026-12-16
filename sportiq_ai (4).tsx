@@ -1420,8 +1420,6 @@ async function requestLocalObjectDetection({
   }
 }
 
-function mergePoseAndObjectResults
-
 function mergePoseAndObjectResults({ videoId, poseResult, objectResult }) {
   const detections = Array.isArray(objectResult?.detections) ? objectResult.detections : [];
   return {
