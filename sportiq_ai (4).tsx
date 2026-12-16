@@ -760,6 +760,8 @@ const INITIAL_DM_THREADS = [
 // 4. 실제 AI 관절 인식 엔진 (MediaPipe Pose Landmarker - GPU 우선 / CPU 자동 전환)
 // ============================================================================
 
+type SportiqJoint = { x: number; y: number; z?: number; confidence?: number; occluded?: boolean; interpolated?: boolean };
+
 const MEDIAPIPE_LANDMARK_MAP = {
   nose: 0,
   lShoulder: 11,
@@ -795,7 +797,7 @@ let cachedPoseLandmarker = null;
 let cachedPosePromise = null;
 let activeDelegateLabel = '';
 
-async function loadMediaPipePoseLandmarker(onStatus) {
+async function loadMediaPipePoseLandmarker(onStatus = null) {
   if (cachedPoseLandmarker) {
     return {
       landmarker: cachedPoseLandmarker,
@@ -812,6 +814,7 @@ async function loadMediaPipePoseLandmarker(onStatus) {
         message: 'MediaPipe Tasks Vision WASM 및 Pose Landmarker 모델 로딩 중...'
       });
 
+      // @ts-expect-error This browser-only ESM module is resolved from the CDN at runtime.
       const vision = await import(
         /* @vite-ignore */
         'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm'
@@ -906,8 +909,8 @@ function calcAngle3D(a, b, c) {
   return Number(((Math.acos(cos) * 180) / Math.PI).toFixed(1));
 }
 
-function seekVideoElement(videoEl, targetSec, signal) {
-  return new Promise((resolve, reject) => {
+function seekVideoElement(videoEl, targetSec, signal = null) {
+  return new Promise<void>((resolve, reject) => {
     if (!videoEl) {
       reject(new Error('분석할 영상 요소를 찾을 수 없습니다.'));
       return;
@@ -962,8 +965,6 @@ function seekVideoElement(videoEl, targetSec, signal) {
 }
 
 // 실제 업로드 영상 프레임에서 MediaPipe 관절 좌표 및 신뢰도 추출
-
-// 실제 업로드 영상 프레임에서 MediaPipe 관절 좌표 및 신뢰도 추출
 async function runPoseEngineOnVideo({
   videoEl,
   videoId,
@@ -971,9 +972,9 @@ async function runPoseEngineOnVideo({
   endMs = null,
   frameStride = 3,
   minConfidence = 0.55,
-  signal,
-  onProgress,
-  onModelStatus
+  signal = null,
+  onProgress = null,
+  onModelStatus = null
 }) {
   if (!videoEl || !Number.isFinite(videoEl.duration) || videoEl.duration <= 0) {
     throw new Error('유효한 운동 영상 메타데이터를 읽을 수 없습니다.');
@@ -1035,7 +1036,7 @@ async function runPoseEngineOnVideo({
     const result = landmarker.detectForVideo(offCanvas, lastMonotonicTs);
     const rawLandmarks = result?.landmarks?.[0] || null;
 
-    const joints = {};
+    const joints: Record<string, SportiqJoint | null> = {};
     const occludedKeys = [];
     let frameConfSum = 0;
     let frameValidCount = 0;
@@ -1284,7 +1285,7 @@ pydantic>=2.7.0
 `
 };
 
-async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 2500, externalSignal) {
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 2500, externalSignal = null) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const abortFromCaller = () => ctrl.abort();
@@ -1385,7 +1386,7 @@ async function requestLocalObjectDetection({
     const jobId = startRes.data.job_id;
     for (let attempt = 0; attempt < 120; attempt += 1) {
       if (signal?.aborted) throw new DOMException('분석이 취소되었습니다.', 'AbortError');
-      await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         let timer = null;
         const cleanup = () => {
           if (timer) clearTimeout(timer);
@@ -2407,7 +2408,7 @@ function VideoOverlayAnalyzer({
       ctx.stroke();
     });
 
-    Object.entries(activeFrame.joints).forEach(([k, pt]) => {
+    Object.entries(activeFrame.joints as Record<string, SportiqJoint | null>).forEach(([k, pt]) => {
       if (!pt || pt.occluded) return;
       if (k !== 'bodyCenter' && !allowKey(k)) return;
       const p = toPx(pt);
@@ -3070,7 +3071,7 @@ function NewAnalysisTab({
         objectResult: objectRes
       });
 
-      const kin = analyzePoseFramesForSport({
+      const kin: any = analyzePoseFramesForSport({
         frames: poseRes.frames,
         sport: selectedSport,
         exerciseName: selectedExercise,
@@ -3539,7 +3540,7 @@ function TrainingTab({ trainingPlans, onToggleDrill, onAddManualPlan, onDeletePl
   const [drillMethodInput, setDrillMethodInput] = useState('');
 
   const sportOptions = useMemo(() => {
-    const set = new Set(trainingPlans.map((p) => p.sportName));
+    const set = new Set<string>(trainingPlans.map((p) => String(p.sportName)));
     return ['ALL', ...Array.from(set)];
   }, [trainingPlans]);
 
@@ -3893,7 +3894,7 @@ function RehabCoachingTab({ mode, onSaveAnalysisAndTraining, onNavigate, showToa
         offsetY = (rect.height - drawH) / 2;
       }
 
-      const joints = {};
+      const joints: Record<string, SportiqJoint | null> = {};
       Object.entries(MEDIAPIPE_LANDMARK_MAP).forEach(([key, idx]) => {
         const lm = poseLandmarks[idx];
         const vis =
@@ -4097,7 +4098,7 @@ function RehabCoachingTab({ mode, onSaveAnalysisAndTraining, onNavigate, showToa
       const angles = [];
       const symDiffs = [];
       const trunkTilts = [];
-      const corrections = new Set();
+      const corrections = new Set<string>();
       let lastEval = evaluateRehabFrame(null, selectedExercise);
 
       poseRes.frames.forEach((f) => {
@@ -4783,7 +4784,7 @@ function SecondaryModules({
                 const ox = (rect.width - drawW) / 2;
                 const oy = (rect.height - drawH) / 2;
 
-                const pts = {};
+                const pts: Record<string, { x: number; y: number }> = {};
                 let visSum = 0;
                 let visCnt = 0;
                 Object.entries(MEDIAPIPE_LANDMARK_MAP).forEach(([k, idx]) => {
@@ -4891,7 +4892,8 @@ function SecondaryModules({
 
   const handleConnectBleHeartRate = async () => {
     try {
-      if (!navigator.bluetooth) {
+      const bluetooth = (navigator as any).bluetooth;
+      if (!bluetooth) {
         setBleStatus('미지원 브라우저');
         showToast(
           '현재 브라우저에서는 Web Bluetooth API를 지원하지 않습니다. 지원하지 않는 기기는 연결된 것으로 표시하지 않습니다.',
@@ -4900,7 +4902,7 @@ function SecondaryModules({
         return;
       }
       setBleStatus('기기 검색 중...');
-      const device = await navigator.bluetooth.requestDevice({
+      const device = await bluetooth.requestDevice({
         filters: [{ services: ['heart_rate'] }]
       });
       const server = await device.gatt.connect();
@@ -5632,7 +5634,7 @@ function CommunityFeedTab({
             </label>
           </div>
           <textarea
-            rows="3"
+            rows={3}
             value={newCaption}
             onChange={(e) => setNewCaption(e.target.value)}
             placeholder="오늘의 운동 기록, AI 분석 피드백 후기, 훈련 루틴을 공유해 보세요..."
