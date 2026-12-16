@@ -75,7 +75,7 @@ jobs:
         if: steps.detect.outputs.has_app == 'true'
         run: npx playwright install --with-deps chromium webkit
 
-      - name: Run desktop and iPhone-profile WebKit browser tests
+      - name: Run desktop, Android Chrome and iPhone WebKit browser tests
         if: steps.detect.outputs.has_app == 'true'
         run: RUN_WEBKIT=1 npm run test:e2e
 
