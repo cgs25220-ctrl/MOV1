@@ -814,7 +814,6 @@ async function loadMediaPipePoseLandmarker(onStatus = null) {
         message: 'MediaPipe Tasks Vision WASM 및 Pose Landmarker 모델 로딩 중...'
       });
 
-      // @ts-expect-error This browser-only ESM module is resolved from the CDN at runtime.
       const vision = await import(
         /* @vite-ignore */
         'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm'
