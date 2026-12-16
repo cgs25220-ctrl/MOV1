@@ -760,6 +760,8 @@ const INITIAL_DM_THREADS = [
 // 4. 실제 AI 관절 인식 엔진 (MediaPipe Pose Landmarker - GPU 우선 / CPU 자동 전환)
 // ============================================================================
 
+type SportiqJoint = { x: number; y: number; z?: number; confidence?: number; occluded?: boolean; interpolated?: boolean };
+
 const MEDIAPIPE_LANDMARK_MAP = {
   nose: 0,
   lShoulder: 11,
@@ -795,7 +797,7 @@ let cachedPoseLandmarker = null;
 let cachedPosePromise = null;
 let activeDelegateLabel = '';
 
-async function loadMediaPipePoseLandmarker(onStatus) {
+async function loadMediaPipePoseLandmarker(onStatus = null) {
   if (cachedPoseLandmarker) {
     return {
       landmarker: cachedPoseLandmarker,
@@ -906,34 +908,58 @@ function calcAngle3D(a, b, c) {
   return Number(((Math.acos(cos) * 180) / Math.PI).toFixed(1));
 }
 
-function seekVideoElement(videoEl, targetSec) {
-  return new Promise((resolve, reject) => {
-    const clamped = Math.max(0, Math.min(videoEl.duration || 0, targetSec));
+function seekVideoElement(videoEl, targetSec, signal = null) {
+  return new Promise<void>((resolve, reject) => {
+    if (!videoEl) {
+      reject(new Error('분석할 영상 요소를 찾을 수 없습니다.'));
+      return;
+    }
+    if (signal?.aborted) {
+      reject(new DOMException('분석이 취소되었습니다.', 'AbortError'));
+      return;
+    }
+
+    const duration = Number.isFinite(videoEl.duration) ? videoEl.duration : 0;
+    const clamped = Math.max(0, Math.min(duration, targetSec));
     if (Math.abs(videoEl.currentTime - clamped) < 0.015 && videoEl.readyState >= 2) {
       resolve();
       return;
     }
+
     let timer = null;
     const cleanup = () => {
       if (timer) clearTimeout(timer);
       videoEl.removeEventListener('seeked', onSeeked);
       videoEl.removeEventListener('error', onErr);
+      signal?.removeEventListener('abort', onAbort);
     };
     const onSeeked = () => {
+      if (videoEl.readyState < 2) return;
       cleanup();
       resolve();
     };
     const onErr = () => {
       cleanup();
-      reject(new Error('영상 프레임 탐색(seek) 중 디코딩 오류가 발생했습니다.'));
+      reject(new Error('영상 프레임을 디코딩하지 못했습니다. 다른 형식의 영상으로 다시 시도해 주세요.'));
     };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('사용자에 의해 AI 영상 분석이 취소되었습니다.', 'AbortError'));
+    };
+
     timer = setTimeout(() => {
       cleanup();
-      resolve();
-    }, 1800);
-    videoEl.addEventListener('seeked', onSeeked, { once: true });
-    videoEl.addEventListener('error', onErr, { once: true });
-    videoEl.currentTime = clamped;
+      reject(new Error('영상 프레임 탐색 시간이 초과되었습니다. 영상 파일이 손상되었거나 브라우저에서 지원하지 않는 코덱일 수 있습니다.'));
+    }, 5000);
+    videoEl.addEventListener('seeked', onSeeked);
+    videoEl.addEventListener('error', onErr);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      videoEl.currentTime = clamped;
+    } catch (err) {
+      cleanup();
+      reject(new Error('영상의 특정 구간으로 이동할 수 없습니다.'));
+    }
   });
 }
 
@@ -945,9 +971,9 @@ async function runPoseEngineOnVideo({
   endMs = null,
   frameStride = 3,
   minConfidence = 0.55,
-  signal,
-  onProgress,
-  onModelStatus
+  signal = null,
+  onProgress = null,
+  onModelStatus = null
 }) {
   if (!videoEl || !Number.isFinite(videoEl.duration) || videoEl.duration <= 0) {
     throw new Error('유효한 운동 영상 메타데이터를 읽을 수 없습니다.');
@@ -978,7 +1004,10 @@ async function runPoseEngineOnVideo({
   offCanvas.width = Math.max(16, Math.round(vw * scale));
   offCanvas.height = Math.max(16, Math.round(vh * scale));
   const offCtx = offCanvas.getContext('2d', { willReadFrequently: false });
+  if (!offCtx) throw new Error('영상 분석용 캔버스를 초기화하지 못했습니다. 브라우저 메모리 상태를 확인해 주세요.');
 
+  const originalTime = Number.isFinite(videoEl.currentTime) ? videoEl.currentTime : 0;
+  const wasPlaying = !videoEl.paused && !videoEl.ended;
   videoEl.pause();
 
   const frames = [];
@@ -988,13 +1017,15 @@ async function runPoseEngineOnVideo({
   let prevWrist = null;
   let lastMonotonicTs = 0;
 
+  try {
   for (let i = 0; i < timestamps.length; i += 1) {
     if (signal?.aborted) {
       throw new Error('사용자에 의해 AI 영상 분석이 취소되었습니다.');
     }
 
     const tsMs = timestamps[i];
-    await seekVideoElement(videoEl, tsMs / 1000);
+    await seekVideoElement(videoEl, tsMs / 1000, signal);
+    if (signal?.aborted) throw new DOMException('분석이 취소되었습니다.', 'AbortError');
 
     if (offCtx) {
       offCtx.drawImage(videoEl, 0, 0, offCanvas.width, offCanvas.height);
@@ -1004,7 +1035,7 @@ async function runPoseEngineOnVideo({
     const result = landmarker.detectForVideo(offCanvas, lastMonotonicTs);
     const rawLandmarks = result?.landmarks?.[0] || null;
 
-    const joints = {};
+    const joints: Record<string, SportiqJoint | null> = {};
     const occludedKeys = [];
     let frameConfSum = 0;
     let frameValidCount = 0;
@@ -1040,7 +1071,7 @@ async function runPoseEngineOnVideo({
     });
 
     const coreJoints = [joints.lShoulder, joints.rShoulder, joints.lHip, joints.rHip].filter(
-      Boolean
+      (point): point is SportiqJoint => point !== null
     );
     if (coreJoints.length >= 2) {
       joints.bodyCenter = {
@@ -1104,6 +1135,18 @@ async function runPoseEngineOnVideo({
     avgConfidencePct: confCount > 0 ? Math.round((confSum / confCount) * 100) : 0,
     frames
   };
+  } finally {
+    try {
+      if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+        await seekVideoElement(videoEl, originalTime);
+      }
+      if (wasPlaying && !signal?.aborted) {
+        await videoEl.play();
+      }
+    } catch {
+      // 분석 종료 후 미리보기 복원 실패는 분석 결과 자체를 덮어쓰지 않습니다.
+    }
+  }
 }
 
 // ============================================================================
@@ -1241,15 +1284,27 @@ pydantic>=2.7.0
 `
 };
 
-async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 2500) {
+async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 2500, externalSignal = null) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const abortFromCaller = () => ctrl.abort();
+  if (externalSignal?.aborted) ctrl.abort();
+  else externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
   try {
     const res = await fetch(url, { ...options, signal: ctrl.signal });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    if (externalSignal?.aborted) {
+      throw new DOMException('사용자에 의해 AI 영상 분석이 취소되었습니다.', 'AbortError');
+    }
+    if (ctrl.signal.aborted) {
+      throw new Error('로컬 AI 서버 응답 시간이 초과되었습니다.');
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', abortFromCaller);
   }
 }
 
@@ -1296,21 +1351,19 @@ async function requestLocalObjectDetection({
   startMs = 0,
   endMs = 0,
   frameStride = 3,
-  minConfidence = 0.45
+  minConfidence = 0.45,
+  signal
 }) {
   const cleanUrl = (baseUrl || LOCAL_AI_DEFAULT_URL).replace(/\/+$/, '');
-  const status = await checkLocalAiServerStatus(cleanUrl);
-  if (!status.connected || !status.modelLoaded) {
-    return {
-      available: false,
-      reason: status.message,
-      modelName: status.modelName,
-      detections: [],
-      tracks: []
-    };
-  }
+  if (signal?.aborted) throw new DOMException('분석이 취소되었습니다.', 'AbortError');
 
   try {
+    const status = await checkLocalAiServerStatus(cleanUrl);
+    if (signal?.aborted) throw new DOMException('분석이 취소되었습니다.', 'AbortError');
+    if (!status.connected || !status.modelLoaded) {
+      return { available: false, reason: status.message, modelName: status.modelName, detections: [], tracks: [] };
+    }
+
     const form = new FormData();
     form.append('file', file);
     form.append('sport_id', sportId);
@@ -1322,65 +1375,48 @@ async function requestLocalObjectDetection({
     const startRes = await fetchJsonWithTimeout(
       `${cleanUrl}/api/v1/object-detection/analyze`,
       { method: 'POST', body: form },
-      8000
+      180000,
+      signal
     );
     if (!startRes.ok || !startRes.data?.job_id) {
-      return {
-        available: false,
-        reason: startRes.data?.detail || '로컬 객체 분석 작업 생성에 실패했습니다.',
-        modelName: status.modelName,
-        detections: [],
-        tracks: []
-      };
+      return { available: false, reason: startRes.data?.detail || `로컬 객체 분석 작업 생성 실패 (HTTP ${startRes.status})`, modelName: status.modelName, detections: [], tracks: [] };
     }
 
     const jobId = startRes.data.job_id;
-    for (let attempt = 0; attempt < 30; attempt += 1) {
-      await new Promise((r) => setTimeout(r, 500));
-      const poll = await fetchJsonWithTimeout(`${cleanUrl}/api/v1/jobs/${jobId}`, {}, 3000);
-      if (poll.data?.status === 'failed') {
-        return {
-          available: false,
-          reason: poll.data?.error || '로컬 객체 탐지 작업 실패',
-          modelName: status.modelName,
-          detections: [],
-          tracks: []
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      if (signal?.aborted) throw new DOMException('분석이 취소되었습니다.', 'AbortError');
+      await new Promise<void>((resolve, reject) => {
+        let timer = null;
+        const cleanup = () => {
+          if (timer) clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
         };
+        const onAbort = () => {
+          cleanup();
+          reject(new DOMException('분석이 취소되었습니다.', 'AbortError'));
+        };
+        timer = setTimeout(() => {
+          cleanup();
+          resolve();
+        }, 500);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+      const poll = await fetchJsonWithTimeout(`${cleanUrl}/api/v1/jobs/${jobId}`, {}, 5000, signal);
+      if (!poll.ok) throw new Error(`로컬 AI 작업 상태 확인 실패 (HTTP ${poll.status})`);
+      if (poll.data?.status === 'failed') {
+        return { available: false, reason: poll.data?.error || '로컬 객체 탐지 작업 실패', modelName: status.modelName, detections: [], tracks: [] };
       }
       if (poll.data?.status === 'completed') {
-        const finalRes = await fetchJsonWithTimeout(
-          `${cleanUrl}/api/v1/jobs/${jobId}/result`,
-          {},
-          5000
-        );
-        const detections = Array.isArray(finalRes.data?.detections)
-          ? finalRes.data.detections
-          : [];
-        return {
-          available: true,
-          reason: `로컬 AI 객체 탐지 완료 (${detections.length}건)`,
-          modelName: status.modelName,
-          detections,
-          tracks: Array.isArray(finalRes.data?.tracks) ? finalRes.data.tracks : []
-        };
+        const finalRes = await fetchJsonWithTimeout(`${cleanUrl}/api/v1/jobs/${jobId}/result`, {}, 10000, signal);
+        if (!finalRes.ok) throw new Error(`로컬 AI 분석 결과를 가져오지 못했습니다 (HTTP ${finalRes.status})`);
+        const detections = Array.isArray(finalRes.data?.detections) ? finalRes.data.detections : [];
+        return { available: true, reason: `로컬 AI 객체 탐지 완료 (${detections.length}건)`, modelName: status.modelName, detections, tracks: Array.isArray(finalRes.data?.tracks) ? finalRes.data.tracks : [] };
       }
     }
-
-    return {
-      available: false,
-      reason: '로컬 AI 서버 처리 시간 초과',
-      modelName: status.modelName,
-      detections: [],
-      tracks: []
-    };
+    return { available: false, reason: '로컬 AI 서버 처리 시간이 초과되었습니다.', modelName: status.modelName, detections: [], tracks: [] };
   } catch (err) {
-    return {
-      available: false,
-      reason: err?.message || '로컬 AI 서버 통신 중 오류가 발생했습니다.',
-      modelName: status.modelName,
-      detections: [],
-      tracks: []
-    };
+    if (signal?.aborted || err?.name === 'AbortError') throw err;
+    return { available: false, reason: err?.message || '로컬 AI 서버 통신 중 오류가 발생했습니다.', detections: [], tracks: [] };
   }
 }
 
@@ -2371,7 +2407,7 @@ function VideoOverlayAnalyzer({
       ctx.stroke();
     });
 
-    Object.entries(activeFrame.joints).forEach(([k, pt]) => {
+    Object.entries(activeFrame.joints as Record<string, SportiqJoint | null>).forEach(([k, pt]) => {
       if (!pt || pt.occluded) return;
       if (k !== 'bodyCenter' && !allowKey(k)) return;
       const p = toPx(pt);
@@ -2886,29 +2922,34 @@ function NewAnalysisTab({
     setAnalysisError('');
     if (!file) return;
 
+    if (analyzing) abortRef.current?.abort();
     const allowedTypes = ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'];
     const extOk = /\.(mp4|mov|webm|m4v)$/i.test(file.name);
-    if (!allowedTypes.includes(file.type) && !extOk) {
-      setUploadError(
-        '지원하지 않는 파일 형식입니다. MP4, MOV, WebM 형식의 운동 영상 파일을 선택해 주세요.'
-      );
+    const mimeOk = !file.type || allowedTypes.includes(file.type);
+    if (!mimeOk || !extOk) {
+      setUploadError('지원하지 않는 파일 형식입니다. MP4, MOV, WebM, M4V 파일을 선택해 주세요.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
-
+    if (file.size === 0) {
+      setUploadError('선택한 파일이 비어 있습니다. 다른 영상 파일을 선택해 주세요.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     const maxBytes = 600 * 1024 * 1024;
     if (file.size > maxBytes) {
-      setUploadError('파일 크기가 600MB를 초과합니다. 용량을 줄이거나 구간을 잘라 업로드해 주세요.');
+      setUploadError('파일 크기가 600MB를 초과합니다. 영상 용량을 줄이거나 짧은 구간으로 잘라 주세요.');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
 
-    if (videoUrl) URL.revokeObjectURL(videoUrl);
     const nextUrl = URL.createObjectURL(file);
     setVideoFile(file);
     setVideoUrl(nextUrl);
     setVideoMeta({
       name: file.name,
       sizeMb: Number((file.size / (1024 * 1024)).toFixed(2)),
-      type: file.type || 'video/mp4',
+      type: file.type || '알 수 없음',
       durationSec: 0,
       width: 0,
       height: 0
@@ -2917,23 +2958,41 @@ function NewAnalysisTab({
     setKinematicsResult(null);
     setPreviewCurrentSec(0);
     setPreviewPlaying(false);
+    setProgressPct(0);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleLoadedMetadata = () => {
     const v = previewVideoRef.current;
     if (!v) return;
-    const dur = Number((v.duration || 0).toFixed(2));
+    const dur = Number(v.duration);
+    const width = Number(v.videoWidth);
+    const height = Number(v.videoHeight);
+    if (!Number.isFinite(dur) || dur <= 0 || !width || !height) {
+      setUploadError('영상 정보를 읽을 수 없습니다. 파일이 손상되었거나 브라우저에서 지원하지 않는 코덱일 수 있습니다.');
+      setVideoMeta((prev) => ({ ...(prev || {}), durationSec: 0, width: 0, height: 0 }));
+      return;
+    }
+    setUploadError('');
     setVideoMeta((prev) => ({
       ...(prev || {}),
-      durationSec: dur,
-      width: v.videoWidth || 0,
-      height: v.videoHeight || 0
+      durationSec: Number(dur.toFixed(2)),
+      width,
+      height
     }));
     setStartSecInput(0);
-    setEndSecInput(dur);
+    setEndSecInput(Number(dur.toFixed(2)));
+  };
+
+  const handleVideoLoadError = () => {
+    setUploadError('브라우저가 이 영상을 재생하거나 분석할 수 없습니다. MP4(H.264/AAC) 또는 WebM 형식으로 변환한 뒤 다시 올려 주세요.');
+    setVideoMeta((prev) => ({ ...(prev || {}), durationSec: 0, width: 0, height: 0 }));
+    setPreviewPlaying(false);
   };
 
   const handleClearVideo = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     setVideoFile(null);
     setVideoUrl('');
@@ -2942,12 +3001,15 @@ function NewAnalysisTab({
     setKinematicsResult(null);
     setUploadError('');
     setAnalysisError('');
+    setPreviewPlaying(false);
+    setPreviewCurrentSec(0);
+    setProgressPct(0);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleStartHybridAnalysis = async () => {
-    if (!videoFile || !previewVideoRef.current) {
-      setAnalysisError('먼저 분석할 운동 영상 파일을 선택해 주세요.');
+    if (!videoFile || !previewVideoRef.current || !videoMeta?.durationSec || !videoMeta?.width || !videoMeta?.height) {
+      setAnalysisError('영상 업로드와 메타데이터 확인이 끝난 뒤 분석을 시작해 주세요.');
       return;
     }
     if (!enablePoseAi) {
@@ -2987,6 +3049,7 @@ function NewAnalysisTab({
       };
 
       if (enableLocalObjectAi) {
+        if (ctrl.signal.aborted) throw new DOMException('분석이 취소되었습니다.', 'AbortError');
         setProgressPct(88);
         objectRes = await requestLocalObjectDetection({
           baseUrl: localAiBaseUrl,
@@ -2995,17 +3058,19 @@ function NewAnalysisTab({
           startMs,
           endMs: endMs || Math.round((videoMeta?.durationSec || 0) * 1000),
           frameStride: mode === 'expert' ? frameStride : 3,
-          minConfidence: mode === 'expert' ? minConfidence : 0.45
+          minConfidence: mode === 'expert' ? minConfidence : 0.45,
+          signal: ctrl.signal
         });
       }
 
+      if (ctrl.signal.aborted) throw new DOMException('분석이 취소되었습니다.', 'AbortError');
       const merged = mergePoseAndObjectResults({
         videoId,
         poseResult: poseRes,
         objectResult: objectRes
       });
 
-      const kin = analyzePoseFramesForSport({
+      const kin: any = analyzePoseFramesForSport({
         frames: poseRes.frames,
         sport: selectedSport,
         exerciseName: selectedExercise,
@@ -3059,8 +3124,9 @@ function NewAnalysisTab({
         showToast('관절 인식 프레임이 부족하여 측정 불가로 처리되었습니다.', 'info');
       }
     } catch (err) {
-      setAnalysisError(err?.message || 'AI 영상 분석 중 오류가 발생했습니다.');
+      setAnalysisError(err?.name === 'AbortError' ? '영상 분석이 취소되었습니다.' : (err?.message || 'AI 영상 분석 중 오류가 발생했습니다.'));
     } finally {
+      if (abortRef.current === ctrl) abortRef.current = null;
       setAnalyzing(false);
     }
   };
@@ -3248,13 +3314,13 @@ function NewAnalysisTab({
               2. 실제 운동 영상 업로드 &amp; 미리보기
             </h2>
             <p className="text-xs text-slate-400">
-              지원 형식: MP4, MOV, WebM (최대 600MB) · 선택 후 영상 길이와 화면을 확인한 뒤 AI 분석을 시작하세요.
+              지원 형식: MP4, MOV, WebM, M4V (최대 600MB) · 선택 후 영상 길이와 화면을 확인한 뒤 AI 분석을 시작하세요.
             </p>
           </div>
           <input
             ref={fileInputRef}
             type="file"
-            accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+            accept="video/mp4,video/quicktime,video/webm,video/x-m4v,.mp4,.mov,.webm,.m4v"
             onChange={(e) => handleSelectVideoFile(e.target.files?.[0])}
             className="hidden"
           />
@@ -3310,6 +3376,7 @@ function NewAnalysisTab({
                   playsInline
                   preload="metadata"
                   onLoadedMetadata={handleLoadedMetadata}
+                  onError={handleVideoLoadError}
                   onTimeUpdate={() =>
                     setPreviewCurrentSec(previewVideoRef.current?.currentTime || 0)
                   }
@@ -3415,7 +3482,7 @@ function NewAnalysisTab({
               <div className="pt-1 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={!videoFile || analyzing}
+                  disabled={!videoFile || !videoMeta?.durationSec || analyzing}
                   onClick={handleStartHybridAnalysis}
                   className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 disabled:opacity-40 text-white font-extrabold inline-flex items-center justify-center gap-1.5 shadow-lg cursor-pointer"
                 >
@@ -3472,7 +3539,7 @@ function TrainingTab({ trainingPlans, onToggleDrill, onAddManualPlan, onDeletePl
   const [drillMethodInput, setDrillMethodInput] = useState('');
 
   const sportOptions = useMemo(() => {
-    const set = new Set(trainingPlans.map((p) => p.sportName));
+    const set = new Set<string>(trainingPlans.map((p) => String(p.sportName)));
     return ['ALL', ...Array.from(set)];
   }, [trainingPlans]);
 
@@ -3826,7 +3893,7 @@ function RehabCoachingTab({ mode, onSaveAnalysisAndTraining, onNavigate, showToa
         offsetY = (rect.height - drawH) / 2;
       }
 
-      const joints = {};
+      const joints: Record<string, SportiqJoint | null> = {};
       Object.entries(MEDIAPIPE_LANDMARK_MAP).forEach(([key, idx]) => {
         const lm = poseLandmarks[idx];
         const vis =
@@ -3849,7 +3916,7 @@ function RehabCoachingTab({ mode, onSaveAnalysisAndTraining, onNavigate, showToa
       });
 
       const corePts = [joints.lShoulder, joints.rShoulder, joints.lHip, joints.rHip].filter(
-        Boolean
+        (point): point is SportiqJoint => point !== null
       );
       if (corePts.length >= 2) {
         joints.bodyCenter = {
@@ -4030,7 +4097,7 @@ function RehabCoachingTab({ mode, onSaveAnalysisAndTraining, onNavigate, showToa
       const angles = [];
       const symDiffs = [];
       const trunkTilts = [];
-      const corrections = new Set();
+      const corrections = new Set<string>();
       let lastEval = evaluateRehabFrame(null, selectedExercise);
 
       poseRes.frames.forEach((f) => {
@@ -4716,7 +4783,7 @@ function SecondaryModules({
                 const ox = (rect.width - drawW) / 2;
                 const oy = (rect.height - drawH) / 2;
 
-                const pts = {};
+                const pts: Record<string, { x: number; y: number }> = {};
                 let visSum = 0;
                 let visCnt = 0;
                 Object.entries(MEDIAPIPE_LANDMARK_MAP).forEach(([k, idx]) => {
@@ -4824,7 +4891,8 @@ function SecondaryModules({
 
   const handleConnectBleHeartRate = async () => {
     try {
-      if (!navigator.bluetooth) {
+      const bluetooth = (navigator as any).bluetooth;
+      if (!bluetooth) {
         setBleStatus('미지원 브라우저');
         showToast(
           '현재 브라우저에서는 Web Bluetooth API를 지원하지 않습니다. 지원하지 않는 기기는 연결된 것으로 표시하지 않습니다.',
@@ -4833,7 +4901,7 @@ function SecondaryModules({
         return;
       }
       setBleStatus('기기 검색 중...');
-      const device = await navigator.bluetooth.requestDevice({
+      const device = await bluetooth.requestDevice({
         filters: [{ services: ['heart_rate'] }]
       });
       const server = await device.gatt.connect();
@@ -5565,7 +5633,7 @@ function CommunityFeedTab({
             </label>
           </div>
           <textarea
-            rows="3"
+            rows={3}
             value={newCaption}
             onChange={(e) => setNewCaption(e.target.value)}
             placeholder="오늘의 운동 기록, AI 분석 피드백 후기, 훈련 루틴을 공유해 보세요..."
