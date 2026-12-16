@@ -49,8 +49,8 @@ test.describe('SPORTIQ production preview', () => {
     await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390);
 
     await page.getByRole('button', { name: '메뉴 열기' }).click();
-    await expect(page.getByRole('button', { name: /새 분석/ })).toBeVisible();
-    await page.getByRole('button', { name: /새 분석/ }).click();
+    await expect(page.getByRole('button', { name: /새 운동 분석/ })).toBeVisible();
+    await page.getByRole('button', { name: /새 운동 분석/ }).click();
     await expect(page.locator('header').getByText('새 운동 분석')).toBeVisible();
   });
 });
