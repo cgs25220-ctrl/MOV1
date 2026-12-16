@@ -1377,7 +1377,7 @@ async function requestLocalObjectDetection({
     const startRes = await fetchJsonWithTimeout(
       `${cleanUrl}/api/v1/object-detection/analyze`,
       { method: 'POST', body: form },
-      30000,
+      180000,
       signal
     );
     if (!startRes.ok || !startRes.data?.job_id) {
@@ -1388,12 +1388,19 @@ async function requestLocalObjectDetection({
     for (let attempt = 0; attempt < 120; attempt += 1) {
       if (signal?.aborted) throw new DOMException('분석이 취소되었습니다.', 'AbortError');
       await new Promise((resolve, reject) => {
-        const timer = setTimeout(resolve, 500);
-        const onAbort = () => {
-          clearTimeout(timer);
+        let timer = null;
+        const cleanup = () => {
+          if (timer) clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => {
+          cleanup();
           reject(new DOMException('분석이 취소되었습니다.', 'AbortError'));
         };
+        timer = setTimeout(() => {
+          cleanup();
+          resolve();
+        }, 500);
         signal?.addEventListener('abort', onAbort, { once: true });
       });
       const poll = await fetchJsonWithTimeout(`${cleanUrl}/api/v1/jobs/${jobId}`, {}, 5000, signal);
