@@ -1308,8 +1308,6 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 2500, externa
   }
 }
 
-async function checkLocalAiServerStatus
-
 async function checkLocalAiServerStatus(baseUrl = LOCAL_AI_DEFAULT_URL) {
   const cleanUrl = (baseUrl || LOCAL_AI_DEFAULT_URL).replace(/\/+$/, '');
   try {
