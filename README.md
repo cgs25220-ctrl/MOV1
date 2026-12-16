@@ -24,6 +24,14 @@ npm run preview
 ```
 빌드 결과는 `dist/`에 생성됩니다.
 
+## 브라우저 스모크 테스트
+Chromium 브라우저 테스트를 실행하려면:
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+테스트는 Vite 프로덕션 프리뷰를 열고 데스크톱/모바일 화면의 첫 렌더링과 브라우저 런타임 오류를 확인합니다.
+
 ## GitHub Pages
 배포 주소: https://cgs25220-ctrl.github.io/MOV1/
 1. Settings → Pages에서 Source를 **GitHub Actions**로 설정합니다.
