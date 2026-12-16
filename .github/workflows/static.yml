@@ -57,6 +57,17 @@ jobs:
         if: steps.detect.outputs.has_app == 'true'
         run: npm run build
 
+      - name: Verify GitHub Pages build output
+        if: steps.detect.outputs.has_app == 'true'
+        shell: bash
+        run: |
+          test -s dist/index.html
+          test -d dist/assets
+          grep -q 'id="root"' dist/index.html
+          grep -q '/MOV1/assets/' dist/index.html
+          test -f dist/.nojekyll
+
+
       - name: Upload Pages artifact
         if: steps.detect.outputs.has_app == 'true' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
