@@ -30,7 +30,7 @@ Chromium 브라우저 테스트를 실행하려면:
 npx playwright install chromium
 npm run test:e2e
 ```
-테스트는 Vite 프로덕션 프리뷰를 열고 데스크톱 화면의 첫 렌더링, 일반/전문 모드 전환, 새 분석 화면 이동, 같은 출처 리소스 오류 및 초기 브라우저 런타임 오류를 확인합니다. 320~1440px 화면 너비에서 가로 넘침을 검사하고 모바일 메뉴 이동도 확인합니다. 기본 CI는 Chromium을 검사하며, 별도 교차 브라우저 워크플로는 iPhone 13 프로파일의 WebKit(Safari 엔진)을 추가 검사합니다. 이는 실제 iPhone/Android 기기 테스트나 실제 영상 분석 정확도·외부 MediaPipe 모델 다운로드 검증을 대체하지 않습니다.
+테스트는 Vite 프로덕션 프리뷰를 열고 데스크톱 화면의 첫 렌더링, 일반/전문 모드 전환, 새 분석 화면 이동, 같은 출처 리소스 오류 및 초기 브라우저 런타임 오류를 확인합니다. 320~1440px 화면 너비에서 가로 넘침을 검사하고 모바일 메뉴 이동도 확인합니다. 기본 CI는 Chromium을 검사하며, 별도 교차 브라우저 워크플로는 Pixel 5 프로파일의 Android Chrome과 iPhone 13 프로파일의 WebKit(Safari 엔진)을 추가 검사합니다. 이는 실제 iPhone/Android 기기 테스트나 실제 영상 분석 정확도·외부 MediaPipe 모델 다운로드 검증을 대체하지 않습니다.
 
 ## GitHub Pages
 배포 주소: https://cgs25220-ctrl.github.io/MOV1/
