@@ -37,6 +37,12 @@ test.describe('SPORTIQ production preview', () => {
     await page.getByRole('button', { name: '새 분석' }).click();
     await expect(page.locator('header').getByText('새 운동 분석')).toBeVisible();
     await expect(page.locator('#root main')).toBeVisible();
+    await page.locator('input[type="file"]').setInputFiles({
+      name: 'invalid.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('not a video')
+    });
+    await expect(page.getByText('지원하지 않는 파일 형식입니다. MP4, MOV, WebM, M4V 파일을 선택해 주세요.')).toBeVisible();
 
     expect(pageErrors).toEqual([]);
     expect(failedLocalRequests).toEqual([]);
