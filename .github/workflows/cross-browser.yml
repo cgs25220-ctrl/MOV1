@@ -38,5 +38,5 @@ jobs:
       - name: Install Chromium and WebKit
         run: npx playwright install --with-deps chromium webkit
 
-      - name: Run Chromium and iPhone-profile WebKit tests
+      - name: Run desktop, Android Chrome and iPhone WebKit tests
         run: RUN_WEBKIT=1 npm run test:e2e
