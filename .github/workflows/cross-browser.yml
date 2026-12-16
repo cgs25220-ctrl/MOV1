@@ -2,7 +2,7 @@ name: SPORTIQ cross-browser mobile validation
 
 on:
   push:
-    branches: [improve/project-foundation]
+    branches: [release/cross-device]
   workflow_dispatch:
 
 permissions:
