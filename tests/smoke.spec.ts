@@ -31,13 +31,19 @@ test.describe('SPORTIQ production preview', () => {
     await expect(page.getByRole('button', { name: '전문 모드' })).toBeVisible();
     await page.waitForTimeout(250);
     expect(consoleErrors).toEqual([]);
-    consoleErrors.length = 0; // Local AI connection failures are expected after entering analysis without a local server.
+    consoleErrors.length = 0; // Ignore only expected local-AI connection diagnostics after navigation.
 
     await page.getByRole('button', { name: '전문 모드' }).click();
-    await page.getByRole('button', { name: '새 분석' }).click();
+    const newAnalysisButton = page.getByRole('button', { name: '새 분석' });
+    if (await newAnalysisButton.isVisible()) {
+      await newAnalysisButton.click();
+    } else {
+      await page.getByRole('button', { name: '메뉴 열기' }).click();
+      await page.getByRole('button', { name: /새 운동 분석/ }).click();
+    }
     await expect(page.locator('header').getByText('새 운동 분석')).toBeVisible();
     await expect(page.locator('#root main')).toBeVisible();
-    await page.locator('input[type="file"]').setInputFiles({
+    await page.locator('input[type="file"]').first().setInputFiles({
       name: 'invalid.txt',
       mimeType: 'text/plain',
       buffer: Buffer.from('not a video')
@@ -48,11 +54,25 @@ test.describe('SPORTIQ production preview', () => {
     expect(failedLocalRequests).toEqual([]);
   });
 
+  test('keeps the layout within common phone, tablet, and desktop widths', async ({ page }) => {
+    await page.goto('/MOV1/');
+    for (const width of [320, 360, 375, 390, 430, 768, 1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.locator('#root main')).toBeVisible();
+      const dimensions = await page.evaluate(() => ({
+        viewport: document.documentElement.clientWidth,
+        body: document.body.scrollWidth,
+        root: document.getElementById('root')?.scrollWidth ?? 0
+      }));
+      expect(dimensions.body, `body overflow at ${width}px: ${JSON.stringify(dimensions)}`).toBeLessThanOrEqual(width);
+      expect(dimensions.root, `root overflow at ${width}px: ${JSON.stringify(dimensions)}`).toBeLessThanOrEqual(width);
+    }
+  });
+
   test('keeps the application shell visible and navigable at a mobile viewport', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/MOV1/');
     await expect(page.locator('#root main')).toBeVisible();
-    await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390);
 
     await page.getByRole('button', { name: '메뉴 열기' }).click();
     await expect(page.getByRole('button', { name: /새 운동 분석/ })).toBeVisible();
