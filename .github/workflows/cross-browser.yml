@@ -1,0 +1,42 @@
+name: SPORTIQ cross-browser mobile validation
+
+on:
+  push:
+    branches: [release/cross-device]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  webkit-mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure Git SHA-256 object format
+        run: git config --global init.defaultObjectFormat sha256
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Dependency security audit
+        run: npm audit --audit-level=high
+
+      - name: TypeScript validation
+        run: npm run typecheck
+
+      - name: Build application
+        run: npm run build
+
+      - name: Install Chromium and WebKit
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Run desktop, Android Chrome and iPhone WebKit tests
+        run: RUN_WEBKIT=1 npm run test:e2e
