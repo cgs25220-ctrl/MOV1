@@ -44,6 +44,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Install dependencies
         if: steps.detect.outputs.has_app == 'true'
@@ -71,14 +72,13 @@ jobs:
           grep -q '/MOV1/assets/' dist/index.html
           test -f dist/.nojekyll
 
-      - name: Install Playwright Chromium
+      - name: Install Playwright Chromium and WebKit
         if: steps.detect.outputs.has_app == 'true'
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium webkit
 
-      - name: Run browser smoke tests
+      - name: Run desktop and iPhone-browser tests
         if: steps.detect.outputs.has_app == 'true'
         run: npm run test:e2e
-
 
       - name: Upload Pages artifact
         if: steps.detect.outputs.has_app == 'true' && github.event_name != 'pull_request'
