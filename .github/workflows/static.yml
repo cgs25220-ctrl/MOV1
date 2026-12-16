@@ -1,4 +1,4 @@
-name: Deploy SPORTIQ to GitHub Pages
+name: SPORTIQ CI and GitHub Pages
 
 on:
   push:
@@ -9,46 +9,68 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
+  group: sportiq-pages-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'production' }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      has_app: ${{ steps.detect.outputs.has_app }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # Pull-request merge refs can be temporarily unavailable; build the exact PR head commit.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Detect application source
+        id: detect
+        shell: bash
+        run: |
+          if [ -f package.json ]; then
+            echo "has_app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_app=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No package.json on this revision; application build and deployment are skipped."
+          fi
+
       - name: Setup Node.js
+        if: steps.detect.outputs.has_app == 'true'
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
+          node-version: 22
+
       - name: Install dependencies
+        if: steps.detect.outputs.has_app == 'true'
         run: npm install --no-audit --no-fund
+
       - name: Build application
+        if: steps.detect.outputs.has_app == 'true'
         run: npm run build
+
       - name: Upload Pages artifact
+        if: steps.detect.outputs.has_app == 'true' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.build.outputs.has_app == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     needs: build
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     steps:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
