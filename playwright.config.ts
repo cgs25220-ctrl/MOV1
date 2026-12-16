@@ -6,10 +6,16 @@ const projects = [
     use: { ...devices['Desktop Chrome'] }
   },
   ...(process.env.RUN_WEBKIT === '1'
-    ? [{
-        name: 'webkit-iphone',
-        use: { ...devices['iPhone 13'], browserName: 'webkit' as const }
-      }]
+    ? [
+        {
+          name: 'chromium-android',
+          use: { ...devices['Pixel 5'], browserName: 'chromium' as const }
+        },
+        {
+          name: 'webkit-iphone',
+          use: { ...devices['iPhone 13'], browserName: 'webkit' as const }
+        }
+      ]
     : [])
 ];
 
