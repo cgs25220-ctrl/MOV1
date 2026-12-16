@@ -1072,7 +1072,7 @@ async function runPoseEngineOnVideo({
     });
 
     const coreJoints = [joints.lShoulder, joints.rShoulder, joints.lHip, joints.rHip].filter(
-      Boolean
+      (point): point is SportiqJoint => point !== null
     );
     if (coreJoints.length >= 2) {
       joints.bodyCenter = {
@@ -3917,7 +3917,7 @@ function RehabCoachingTab({ mode, onSaveAnalysisAndTraining, onNavigate, showToa
       });
 
       const corePts = [joints.lShoulder, joints.rShoulder, joints.lHip, joints.rHip].filter(
-        Boolean
+        (point): point is SportiqJoint => point !== null
       );
       if (corePts.length >= 2) {
         joints.bodyCenter = {
