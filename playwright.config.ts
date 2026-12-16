@@ -1,5 +1,18 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const projects = [
+  {
+    name: 'chromium-desktop',
+    use: { ...devices['Desktop Chrome'] }
+  },
+  ...(process.env.RUN_WEBKIT === '1'
+    ? [{
+        name: 'webkit-iphone',
+        use: { ...devices['iPhone 13'], browserName: 'webkit' as const }
+      }]
+    : [])
+];
+
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
@@ -8,16 +21,7 @@ export default defineConfig({
     baseURL: 'http://127.0.0.1:4173',
     headless: true
   },
-  projects: [
-    {
-      name: 'chromium-desktop',
-      use: { ...devices['Desktop Chrome'] }
-    },
-    {
-      name: 'webkit-iphone',
-      use: { ...devices['iPhone 13'], browserName: 'webkit' }
-    }
-  ],
+  projects,
   webServer: {
     command: 'npm run preview -- --host 127.0.0.1',
     url: 'http://127.0.0.1:4173/MOV1/',
